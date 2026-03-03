@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>2D Casino Dice Cup</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { 
+            margin: 0; 
+            padding: 0;
+            overflow: hidden; 
+            background: #020202; 
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            touch-action: none;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            height: 100vh;
+        }
+        #main-wrapper {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: flex-start;
+            height: 100%;
+            padding-top: 10px;
+        }
+        #felt-area {
+            position: relative;
+            width: 400px;
+            height: 400px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 1;
+        }
+        canvas { 
+            display: block; 
+            border-radius: 20px;
+            background: #020202;
+        }
+        #ui {
+            margin: 15px 0;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            z-index: 20;
+            width: 400px;
+            align-items: center;
+            background: #020202;
+        }
+        .controls-row {
+            display: flex;
+            gap: 10px;
+        }
+        .btn {
+            background: rgba(20, 20, 20, 0.9);
+            border: 2px solid #d4af37;
+            color: #d4af37;
+            padding: 8px 18px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: 800;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            transition: all 0.2s ease;
+            user-select: none;
+            font-size: 11px;
+        }
+        .btn:active {
+            background: #d4af37;
+            color: black;
+            transform: scale(0.95);
+        }
+        .btn-small {
+            padding: 4px 12px;
+            font-size: 14px;
+        }
+        #cup-overlay {
+            position: absolute;
+            width: 390px; 
+            height: 390px;
+            background: linear-gradient(145deg, #2a2a2a 0%, #050505 100%);
+            border: 6px solid #d4af37;
+            border-radius: 50%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: #d4af37;
+            pointer-events: none;
+            transition: transform 0.6s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.4s ease;
+            box-shadow: 0 30px 80px rgba(0,0,0,1);
+            z-index: 10;
+            top: 5px;
+            left: 5px;
+        }
+        .cup-hidden {
+            transform: translateY(-500px) rotate(-10deg) scale(0.5);
+            opacity: 0;
+        }
+        .cup-label {
+            font-size: 26px;
+            font-weight: 900;
+            letter-spacing: 4px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="main-wrapper">
+        <div id="felt-area">
+            <div id="cup-overlay">
+                <span class="cup-label">DICE CUP</span>
+                <span id="shake-text" class="text-[10px] opacity-0 mt-2">SHAKING...</span>
+            </div>
+            <canvas id="topCanvas"></canvas>
+        </div>
+
+        <div id="ui">
+            <div class="controls-row">
+                <button class="btn" onclick="rollDice()">Roll Inside</button>
+                <button class="btn" id="toggleBtn" onclick="toggleCup()">Lift Cup</button>
+            </div>
+            <div class="controls-row items-center">
+                <span class="text-[#d4af37] font-bold text-xs uppercase mr-2">Dice Count:</span>
+                <button class="btn btn-small" onclick="adjustDice(-1)">-</button>
+                <span id="dice-count-display" class="text-white font-mono w-8 text-center text-lg">5</span>
+                <button class="btn btn-small" onclick="adjustDice(1)">+</button>
+            </div>
+            <p class="text-[9px] text-gray-500 uppercase tracking-widest">Tap a die to hold/release it</p>
+        </div>
+
+        <div id="staging-container">
+            <canvas id="bottomCanvas"></canvas>
+        </div>
+    </div>
+
+    <script>
+        const topCanvas = document.getElementById('topCanvas');
+        const bottomCanvas = document.getElementById('bottomCanvas');
+        const tCtx = topCanvas.getContext('2d');
+        const bCtx = bottomCanvas.getContext('2d');
+        
+        const cupOverlay = document.getElementById('cup-overlay');
+        const toggleBtn = document.getElementById('toggleBtn');
+        const diceCountDisplay = document.getElementById('dice-count-display');
+        const shakeText = document.getElementById('shake-text');
+
+        let isCupOpen = false;
+        let isShaking = false;
+        let dice = [];
+        const DICE_SIZE = 54;
+        const CUP_RADIUS = 150; 
+        const CUP_BOUNDARY = 120; 
+        
+        topCanvas.width = 400;
+        topCanvas.height = 400;
+        bottomCanvas.width = 400;
+        bottomCanvas.height = 140;
+
+        const CENTER_X = 200;
+        const CENTER_Y = 200; 
+
+        class Die {
+            constructor(isOutside = false) {
+                this.value = Math.floor(Math.random() * 6) + 1;
+                this.isOutside = isOutside;
+                this.angle = (Math.random() - 0.5) * 0.4;
+                this.x = CENTER_X + (Math.random()-0.5)*80;
+                this.y = CENTER_Y + (Math.random()-0.5)*80;
+                this.id = Math.random();
+                this.heldAt = isOutside ? Date.now() : 0; // Track when it was taken out
+            }
+
+            draw(ctx) {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.angle);
+
+                ctx.shadowColor = 'rgba(0,0,0,0.4)';
+                ctx.shadowBlur = 12;
+                ctx.shadowOffsetY = 4;
+
+                const grad = ctx.createLinearGradient(-DICE_SIZE/2, -DICE_SIZE/2, DICE_SIZE/2, DICE_SIZE/2);
+                grad.addColorStop(0, '#ffffff');
+                grad.addColorStop(1, '#e0e0e0');
+                ctx.fillStyle = grad;
+                
+                ctx.beginPath();
+                ctx.roundRect(-DICE_SIZE/2, -DICE_SIZE/2, DICE_SIZE, DICE_SIZE, 12);
+                ctx.fill();
+                
+                ctx.shadowBlur = 0;
+                ctx.shadowOffsetY = 0;
+                ctx.strokeStyle = this.isOutside ? '#d4af37' : '#cccccc';
+                ctx.lineWidth = this.isOutside ? 3 : 1;
+                ctx.stroke();
+
+                ctx.fillStyle = (this.value === 1) ? '#c0392b' : '#2c3e50';
+                this.drawDots(ctx, this.value);
+                ctx.restore();
+            }
+
+            drawDots(ctx, val) {
+                const s = DICE_SIZE;
+                const dot = s * 0.11;
+                const p = s * 0.26;
+                const layouts = {
+                    1: [[0, 0]], 2: [[-p, -p], [p, p]], 3: [[-p, -p], [0, 0], [p, p]],
+                    4: [[-p, -p], [-p, p], [p, -p], [p, p]], 5: [[-p, -p], [-p, p], [0, 0], [p, -p], [p, p]],
+                    6: [[-p, -p], [-p, 0], [-p, p], [p, -p], [p, 0], [p, p]]
+                };
+                layouts[val].forEach(pos => {
+                    ctx.beginPath(); 
+                    ctx.arc(pos[0], pos[1], dot, 0, Math.PI * 2); 
+                    ctx.fill();
+                    ctx.fillStyle = 'rgba(255,255,255,0.2)';
+                    ctx.beginPath();
+                    ctx.arc(pos[0] - dot*0.3, pos[1] - dot*0.3, dot*0.4, 0, Math.PI*2);
+                    ctx.fill();
+                    ctx.fillStyle = (this.value === 1) ? '#c0392b' : '#2c3e50';
+                });
+            }
+        }
+
+        function init() {
+            for (let i = 0; i < 5; i++) dice.push(new Die());
+            updateDiceDisplay();
+            resolvePhysics();
+            render();
+        }
+
+        function adjustDice(amt) {
+            if (isShaking) return;
+            if (amt > 0 && dice.length < 10) dice.push(new Die(isCupOpen));
+            else if (amt < 0 && dice.length > 1) {
+                const insideIdx = dice.findIndex(d => !d.isOutside);
+                if (insideIdx !== -1) dice.splice(insideIdx, 1);
+                else dice.pop();
+            }
+            updateDiceDisplay();
+            resolvePhysics();
+            render();
+        }
+
+        function updateDiceDisplay() {
+            diceCountDisplay.innerText = dice.length;
+        }
+
+        function resolvePhysics() {
+            const iterations = 150;
+            for (let i = 0; i < iterations; i++) {
+                dice.forEach((a, idxA) => {
+                    if (a.isOutside) return;
+
+                    dice.forEach((b, idxB) => {
+                        if (idxA === idxB || b.isOutside) return;
+                        const dx = b.x - a.x;
+                        const dy = b.y - a.y;
+                        const dist = Math.sqrt(dx * dx + dy * dy);
+                        const min = DICE_SIZE + 10;
+                        if (dist < min && dist > 0) {
+                            const overlap = min - dist;
+                            const nx = dx / dist; const ny = dy / dist;
+                            a.x -= nx * overlap * 0.5; a.y -= ny * overlap * 0.5;
+                            b.x += nx * overlap * 0.5; b.y += ny * overlap * 0.5;
+                        }
+                    });
+
+                    const dC = Math.sqrt((a.x - CENTER_X)**2 + (a.y - CENTER_Y)**2);
+                    if (dC > CUP_BOUNDARY) {
+                        const ang = Math.atan2(a.y - CENTER_Y, a.x - CENTER_X);
+                        a.x = CENTER_X + Math.cos(ang) * CUP_BOUNDARY;
+                        a.y = CENTER_Y + Math.sin(ang) * CUP_BOUNDARY;
+                    }
+                });
+            }
+
+            // Ordered Grid Logic for Held area (Bottom Canvas)
+            // Sorted by heldAt (the time the user clicked it to take it out)
+            const outsideDice = dice
+                .filter(d => d.isOutside)
+                .sort((a, b) => a.heldAt - b.heldAt);
+
+            const gridWidth = 65;
+            const startX = (400 - (outsideDice.length * gridWidth)) / 2 + (gridWidth / 2);
+            outsideDice.forEach((d, i) => {
+                d.x = startX + (i * gridWidth);
+                d.y = 85; 
+                d.angle = 0; 
+            });
+        }
+
+        function render() {
+            tCtx.clearRect(0, 0, 400, 400);
+            tCtx.fillStyle = '#1e1100';
+            tCtx.beginPath(); tCtx.arc(CENTER_X, CENTER_Y, CUP_RADIUS + 8, 0, Math.PI*2); tCtx.fill();
+            tCtx.strokeStyle = '#d4af37'; tCtx.lineWidth = 4; tCtx.stroke();
+            const grad = tCtx.createRadialGradient(CENTER_X, CENTER_Y, 0, CENTER_X, CENTER_Y, CUP_RADIUS);
+            grad.addColorStop(0, '#1a6b1a'); grad.addColorStop(1, '#082b08');
+            tCtx.fillStyle = grad;
+            tCtx.beginPath(); tCtx.arc(CENTER_X, CENTER_Y, CUP_RADIUS, 0, Math.PI*2); tCtx.fill();
+
+            bCtx.clearRect(0, 0, 400, 140);
+            bCtx.fillStyle = '#0a0a0a';
+            bCtx.beginPath(); bCtx.roundRect(10, 10, 380, 120, 15); bCtx.fill();
+            bCtx.strokeStyle = '#222'; bCtx.lineWidth = 2; bCtx.stroke();
+            bCtx.fillStyle = '#d4af37'; bCtx.font = 'bold 10px sans-serif'; bCtx.textAlign = 'center';
+            bCtx.fillText('HELD DICE (ORDERED BY TAKE-OUT)', 200, 32);
+
+            dice.forEach(d => {
+                if (d.isOutside) d.draw(bCtx);
+                else d.draw(tCtx);
+            });
+
+            if (isShaking) requestAnimationFrame(render);
+        }
+
+        function rollDice() {
+            if (isShaking) return;
+            if (isCupOpen) toggleCup();
+            isShaking = true;
+            shakeText.style.opacity = "1";
+            let f = 0;
+            const timer = setInterval(() => {
+                dice.forEach(d => {
+                    if (!d.isOutside) {
+                        d.x = CENTER_X + (Math.random()-0.5) * 160;
+                        d.y = CENTER_Y + (Math.random()-0.5) * 160;
+                        d.angle = (Math.random()-0.5) * 0.8;
+                        d.value = Math.floor(Math.random() * 6) + 1;
+                    }
+                });
+                cupOverlay.style.transform = `translate(${(Math.random()-0.5)*12}px, ${(Math.random()-0.5)*12}px)`;
+                render();
+                if (++f > 20) {
+                    clearInterval(timer);
+                    shakeText.style.opacity = "0";
+                    cupOverlay.style.transform = '';
+                    resolvePhysics();
+                    isShaking = false;
+                    render();
+                }
+            }, 50);
+        }
+
+        function toggleCup() {
+            if (isShaking) return;
+            isCupOpen = !isCupOpen;
+            cupOverlay.classList.toggle('cup-hidden', isCupOpen);
+            toggleBtn.innerText = isCupOpen ? "Hide Cup" : "Lift Cup";
+            if (isCupOpen) resolvePhysics();
+            render();
+        }
+
+        function handleInput(e, canvasObj, isBottom) {
+            if (!isCupOpen || isShaking) return;
+            const rect = canvasObj.getBoundingClientRect();
+            const clientX = e.clientX || (e.touches ? e.touches[0].clientX : 0);
+            const clientY = e.clientY || (e.touches ? e.touches[0].clientY : 0);
+            const mx = clientX - rect.left;
+            const my = clientY - rect.top;
+
+            for (let i = dice.length - 1; i >= 0; i--) {
+                const d = dice[i];
+                if (d.isOutside !== isBottom) continue;
+                
+                const dx = mx - d.x; const dy = my - d.y;
+                if (Math.abs(dx) < DICE_SIZE/2 && Math.abs(dy) < DICE_SIZE/2) {
+                    d.isOutside = !d.isOutside;
+                    
+                    if (d.isOutside) {
+                        // Mark the time it was taken out for sorting
+                        d.heldAt = Date.now();
+                    } else {
+                        d.x = CENTER_X + (Math.random()-0.5)*40;
+                        d.y = CENTER_Y + (Math.random()-0.5)*40;
+                        d.heldAt = 0; // Reset
+                    }
+                    resolvePhysics();
+                    render();
+                    break;
+                }
+            }
+        }
+
+        topCanvas.addEventListener('mousedown', (e) => handleInput(e, topCanvas, false));
+        bottomCanvas.addEventListener('mousedown', (e) => handleInput(e, bottomCanvas, true));
+        topCanvas.addEventListener('touchstart', (e) => { e.preventDefault(); handleInput(e, topCanvas, false); }, {passive: false});
+        bottomCanvas.addEventListener('touchstart', (e) => { e.preventDefault(); handleInput(e, bottomCanvas, true); }, {passive: false});
+
+        init();
+    </script>
+</body>
+</html>
